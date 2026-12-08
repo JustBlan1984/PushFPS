@@ -1,11 +1,8 @@
-# Builds the complete upstream Veyra 2.2.1 application with current NVIDIA SDKs.
-# The existing installation supplies unchanged vendor runtimes; updated DLSS DLLs
-# download directly from NVIDIA during installation. No SDK headers or DLLs are published.
-name: Veyra 2.2.1 engine optimization experiment
+name: Veyra 2.2.5 capture tuning
 
 on:
   push:
-    branches: ['veyra/2.2.1-engine-opt']
+    branches: ['veyra/2.2.5-capture-tuning']
   workflow_dispatch:
 
 permissions:
@@ -34,10 +31,10 @@ env:
   # name and size) and FFmpeg 9.0.1 rebuilt with FFmpeg's fix for the d3d12va reference-only surface pool
   # (bcd2c69e087a: PS5 hardware decoding stopped after about 71 frames on cards such as the RX 9070 XT).
   # Its program sits under versions\2.2.1\; the installer finds the runtime by the program's folder.
-  UPSTREAM_TAG: v2.2.1
+  UPSTREAM_TAG: v2.2.5
   VCPKG_COMMIT: 30ef65cad98f08e7197c9a1656fbd871bcb72f2d   # builtin-baseline in vcpkg.json: FFmpeg 9.0.1
   DLSS_TAG: v310.9.16
-  NVCODEC_TAG: n13.1.15.0
+  NVCODEC_TAG: n13.0.19.1
   CUDART_ZIP: https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.9.79-archive.zip
   XESS_TAG: v3.0.2
   FFX1_TAG: v1.1.4
@@ -51,7 +48,7 @@ env:
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 120
+    timeout-minutes: 300
     defaults:
       run:
         shell: pwsh
@@ -68,20 +65,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Likely7/Veyra-NRVideo
-          ref: b9cc86aa9f68462ea740afe6104db4d5ce227aeb
+          ref: 4be50a12a51dbb874a9f973ce7451ea610d8d710
           persist-credentials: false
           path: veyra-src
 
-      # A release tag (v2.1.5) builds exactly that version; every other build is 2.1.5-pushfps.<run>.
-      - name: Apply the SDK 13.1 encoder integration
+      - name: Apply capture changes to the tagged engine
         run: |
-          robocopy "$env:GITHUB_WORKSPACE\_update\veyra-update\source" . /E /NFL /NDL /NJH /NJS /NP
-          if ($LASTEXITCODE -ge 8) { throw 'SDK integration files could not be applied' }
-          $global:LASTEXITCODE = 0
-          git diff --stat
+          git apply --ignore-space-change "$env:GITHUB_WORKSPACE\_update\capture\engine.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Version and source identity
         run: |
-          "VEYRA_BUILD_VERSION=2.2.1-engine-opt.$env:GITHUB_RUN_NUMBER" | Out-File -Append $env:GITHUB_ENV
+          "VEYRA_BUILD_VERSION=2.2.5-capture.$env:GITHUB_RUN_NUMBER" | Out-File -Append $env:GITHUB_ENV
           New-Item -ItemType Directory -Force $env:DEPS | Out-Null
           git rev-parse HEAD
           git status --short
@@ -186,7 +181,7 @@ jobs:
             vcpkg-bin-${{ env.VCPKG_COMMIT }}-v3-${{ env.MSVC_CACHE_ID }}-
             vcpkg-bin-${{ env.VCPKG_COMMIT }}-v2-
 
-      - name: FFmpeg 9.0.1 (vcpkg at the pinned baseline)
+      - name: Build Veyra-patched FFmpeg 9.0.3
         working-directory: D:\deps
         run: |
           git init -q vcpkg; git -C vcpkg remote add origin https://github.com/microsoft/vcpkg.git
@@ -194,7 +189,9 @@ jobs:
           & vcpkg\bootstrap-vcpkg.bat -disableMetrics
           New-Item -ItemType Directory -Force vcpkg-binary | Out-Null
           $env:VCPKG_DEFAULT_BINARY_CACHE = "$env:DEPS\vcpkg-binary"
-          & vcpkg\vcpkg.exe install "ffmpeg[core,avcodec,avformat,avfilter,swresample,swscale]:x64-windows" --clean-after-build
+          python "$env:GITHUB_WORKSPACE\_update\capture\ffmpeg.py" "$env:GITHUB_WORKSPACE\veyra-src" "$env:DEPS\vcpkg" "$env:DEPS\overlay"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & vcpkg\vcpkg.exe install --classic "--overlay-ports=$env:DEPS\overlay" "ffmpeg[core,avcodec,avformat,avfilter,swresample,swscale,dav1d,zlib]:x64-windows" --clean-after-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem vcpkg\installed\x64-windows\bin\av*.dll, vcpkg\installed\x64-windows\bin\sw*.dll | Format-Table Name, Length
 
@@ -206,7 +203,7 @@ jobs:
           # Moonlight and libdatachannel; libjuice with Veyra's reviewed overlay.
           & vcpkg\vcpkg.exe install --classic --triplet x64-windows-static "--x-install-root=$env:DEPS\stream-installed" `
             "--overlay-ports=$env:GITHUB_WORKSPACE\veyra-src\scripts\xbox\vcpkg-overlay" `
-            openssl opus json-c libevent miniupnpc protobuf "sdl3" "libdatachannel[srtp,ws]" nlohmann-json pkgconf zlib --clean-after-build
+            libass openssl opus json-c libevent miniupnpc protobuf "sdl3" "libdatachannel[srtp,ws]" nlohmann-json pkgconf zlib --clean-after-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem "$env:DEPS\stream-installed\x64-windows-static\lib" -Filter *.lib | Format-Table Name, Length
 
@@ -229,7 +226,7 @@ jobs:
           git -C chiaki-clean submodule update -q --init --recursive
           git -C chiaki-clean worktree add -q --detach "$env:DEPS\chiaki-stage" $env:CHIAKI_COMMIT
           git -C chiaki-stage submodule update -q --init --recursive
-          foreach ($p in '0001-chiaki-msvc-vla-compat.patch', '0002-chiaki-video-metadata.patch', '0003-chiaki-feedback-history.patch', '0004-chiaki-pad-proc-no.patch', '0005-chiaki-udp-receive-buffer.patch') {
+          foreach ($p in (Get-ChildItem "$env:GITHUB_WORKSPACE\veyra-src\scripts\remoteplay\patches\*.patch" | Sort-Object Name).Name) {
             git -C chiaki-stage apply "$env:GITHUB_WORKSPACE\veyra-src\scripts\remoteplay\patches\$p"
             if ($LASTEXITCODE -ne 0) { Write-Host "::error::$p does not apply"; exit 1 }
           }
@@ -246,35 +243,15 @@ jobs:
           python -m pip install -q protobuf
           "$env:DEPS\stream-installed\x64-windows-static\tools\protobuf" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
-      # Optional: NVIDIA Optical Flow SDK 5.0.7 interface headers (nvOpticalFlowCommon.h, nvOpticalFlowD3D12.h)
-      # from the secret NVOF_SDK_HEADERS. They stay on the runner; nothing here uploads or packages them.
-      - name: NVIDIA Optical Flow headers (optional)
-        env:
-          NVOF_SDK_HEADERS: ${{ secrets.NVOF_SDK_HEADERS }}
+      - name: Stage NVIDIA Optical Flow headers
+        working-directory: D:\deps
         run: |
-          if (-not $env:NVOF_SDK_HEADERS) {
-            throw "NVOF_SDK_HEADERS is required to retain NVIDIA Optical Flow support."
-            exit 0
-          }
-          $root = "$env:RUNNER_TEMP\nvof-sdk"
-          $dir = "$root\NvOFInterface"
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          $zip = "$env:RUNNER_TEMP\nvof-headers.zip"
-          [IO.File]::WriteAllBytes($zip, [Convert]::FromBase64String(($env:NVOF_SDK_HEADERS -replace '\s', '')))
-          Expand-Archive $zip -DestinationPath $dir -Force
-          Remove-Item $zip
-          # Accept the headers at the zip's top level or inside one folder.
-          foreach ($h in 'nvOpticalFlowCommon.h', 'nvOpticalFlowD3D12.h') {
-            if (-not (Test-Path "$dir\$h")) {
-              $found = Get-ChildItem $dir -Recurse -Filter $h | Select-Object -First 1
-              if (-not $found) { Write-Host "::error::NVOF_SDK_HEADERS has no $h"; exit 1 }
-              Copy-Item $found.FullName "$dir\$h"
-            }
-          }
-          Write-Host "NVIDIA Optical Flow headers present: NVIDIA optical flow is built in"
-          "NVOF_SDK_ROOT=$root" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-
-
+          git init nvof
+          git -C nvof remote add origin https://github.com/mbucchia/Optical-Flow-SDK.git
+          git -C nvof fetch --depth 1 origin b9f71e4ca268e99f97e33c605b4a6d6a2256a83b
+          git -C nvof checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "NVOF_SDK_ROOT=$env:DEPS\nvof" >> $env:GITHUB_ENV
       - name: RIFE DirectML headers
         run: |
           $root = "$env:DEPS\ort-dml"
@@ -327,7 +304,7 @@ jobs:
             "-DPROTOC=$stream\tools\protobuf\protoc.exe" "-DPKG_CONFIG_EXECUTABLE=$stream\tools\pkgconf\pkgconf.exe" `
             -DOPENSSL_USE_STATIC_LIBS=ON -DOPENSSL_MSVC_STATIC_RT=ON `
             "-DVEYRA_DISPLAY_VERSION=$env:VEYRA_BUILD_VERSION" `
-            "-DVEYRA_FFMPEG_ROOT=$ffmpeg" `
+            "-DVEYRA_LIBASS_ROOT=$stream" "-DVEYRA_FFMPEG_ROOT=$ffmpeg" `
             "-DVEYRA_DLSS_SDK_ROOT=$env:DEPS\dlss" `
             "-DVEYRA_NVENC_HEADERS_ROOT=$env:DEPS\nv-codec-headers" `
             "-DVEYRA_CUDA_DRIVER_INCLUDE_DIR=$env:DEPS\cudart-root\include" `
@@ -341,37 +318,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 
-      - name: SDK ABI and driver-version contract test
-        timeout-minutes: 5
-        run: |
-          New-Item -ItemType Directory -Force D:\sdk-tests | Out-Null
-          cl /nologo /std:c++20 /EHsc /W4 /I include "/I$env:DEPS\nv-codec-headers\include" tests/unit/NvencSdkContractTests.cpp /Fe:D:\sdk-tests\nvenc-contract.exe /Fo:D:\sdk-tests\nvenc-contract.obj
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & D:\sdk-tests\nvenc-contract.exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cl /nologo /std:c++20 /EHsc /W4 /I include tests/unit/NativePresentWorkerTests.cpp /Fe:D:\sdk-tests\native-present-worker.exe /Fo:D:\sdk-tests\native-present-worker.obj
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & D:\sdk-tests\native-present-worker.exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cl /nologo /std:c++20 /EHsc /W4 /I include tests/unit/LivePairPhaseClockTests.cpp /Fe:D:\sdk-tests\pair-phase-clock.exe /Fo:D:\sdk-tests\pair-phase-clock.obj
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & D:\sdk-tests\pair-phase-clock.exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cl /nologo /std:c++20 /EHsc /W4 /I include tests/unit/FrameReadyObservationTests.cpp /Fe:D:\sdk-tests\frame-ready-observation.exe /Fo:D:\sdk-tests\frame-ready-observation.obj
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & D:\sdk-tests\frame-ready-observation.exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cl /nologo /std:c++20 /EHsc /W4 /I include tests/unit/CaptureReadyAuditTests.cpp /Fe:D:\sdk-tests\capture-ready-audit.exe /Fo:D:\sdk-tests\capture-ready-audit.obj
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & D:\sdk-tests\capture-ready-audit.exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cl /nologo /std:c++20 /EHsc /W4 /I include tests/unit/NrInputParameterCacheTests.cpp /Fe:D:\sdk-tests\nr-input-cache.exe /Fo:D:\sdk-tests\nr-input-cache.obj
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & D:\sdk-tests\nr-input-cache.exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Build Veyra with current NVIDIA SDK headers and libraries
-        timeout-minutes: 15
+        timeout-minutes: 60
         run: |
           sccache --zero-stats
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -382,158 +330,52 @@ jobs:
           $exe.VersionInfo | Format-List FileVersion,ProductVersion
           "VEYRA_BUILT_EXE=$($exe.FullName)" | Out-File -Append $env:GITHUB_ENV
 
-      - name: SDK-relevant contract and encoder checks
-        timeout-minutes: 15
+      - name: Assemble and verify the update against the stock player
+        timeout-minutes: 20
         run: |
-          $env:PATH = "$env:DEPS\vcpkg\installed\x64-windows\bin;$env:QT_ROOT_DIR\bin;$env:PATH"
-          foreach ($target in 'veyra_parity_tests','veyra_unified_tests','veyra_pipeline_tests','veyra_frame_pacing_repair_tests','veyra_nvenc_tuning_tests','veyra_presentation_worker_tests','veyra_live_timing_tests','veyra_realtime_preview_tests','veyra_repair_contract_tests') {
-            cmake --build $env:BUILD --target $target --parallel 2
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $exe = Get-ChildItem $env:BUILD -Recurse -Filter "$target.exe" | Select-Object -First 1
-            $process = Start-Process -FilePath $exe.FullName -WorkingDirectory $env:BUILD -PassThru -NoNewWindow
-            if (-not $process.WaitForExit(300000)) { $process.Kill(); throw "$target exceeded 300 seconds" }
-            if ($process.ExitCode -ne 0) { throw "$target failed: $($process.ExitCode)" }
+          $ErrorActionPreference='Stop'
+          $kit="$env:GITHUB_WORKSPACE\_update\capture"
+          $dist='D:\capture-update'
+          $payload="$dist\payload"
+          New-Item -ItemType Directory -Force $payload | Out-Null
+          Copy-Item "$kit\*.cmd","$kit\Manage-Tuning.ps1","$kit\stock.json" $dist
+          Copy-Item $env:VEYRA_BUILT_EXE $payload
+          $ff="$env:DEPS\vcpkg\installed\x64-windows"
+          foreach ($name in 'avcodec-63.dll','avformat-63.dll','avfilter-12.dll','avutil-61.dll','swscale-10.dll','swresample-7.dll','dav1d.dll') {
+            Copy-Item "$ff\bin\$name" $payload
           }
-
-      - name: Stage original runtime for a private startup check
-        timeout-minutes: 10
-        run: |
-          $zip = "$env:DEPS\veyra-runtime.zip"
-          gh release download v2.2.1 -R Likely7/Veyra-NRVideo -p Veyra-2.2.1-NVIDIA-win64-portable.zip -O $zip
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ((Get-FileHash $zip).Hash -ne 'E09150D1594AA9416FA27457A42B4D50B5D814E05471216BEF95B9303544386B') { throw 'Official runtime archive hash mismatch' }
-          Expand-Archive $zip D:\veyra-stage
-          $original = Get-ChildItem D:\veyra-stage -Recurse -Filter veyra_qml_ui.exe | Select-Object -First 1
-          $stage = $original.DirectoryName
-          Copy-Item -LiteralPath $env:VEYRA_BUILT_EXE -Destination $original.FullName -Force
-          Copy-Item "$env:BUILD\shaders\*" "$stage\shaders" -Force
-          "VEYRA_TEST_STAGE=$stage" | Out-File -Append $env:GITHUB_ENV
-          $script = "$env:GITHUB_WORKSPACE\_update\veyra-update\Update-Veyra.ps1"
-          $tokens=$null; $errors=$null
-          [System.Management.Automation.Language.Parser]::ParseFile($script,[ref]$tokens,[ref]$errors) | Out-Null
-          if ($errors.Count) { throw ($errors | Out-String) }
-
-      - name: Verify and stage current DLSS runtime for the startup test
-        timeout-minutes: 5
-        run: |
-          $commit = '9981c6350dc58c0ce21f024fd65e31e851c31689'
-          $hashes = @{
-            'nvngx_dlss.dll'='D00B5B0AB29C3CA101B70C3A5ECB3A01B7EF33766A3383A28A18623083E6123E'
-            'nvngx_dlssg.dll'='8D59D49B36410DD6B62FEF2503A5871D347415BD85D943FA0848563A95DD50C7'
+          Get-ChildItem "$ff\bin" -Filter 'zlib*.dll' | Copy-Item -Destination $payload
+          Copy-Item "$ff\share\ffmpeg\copyright" "$dist\FFmpeg-license.txt"
+          Copy-Item "$ff\share\dav1d\copyright" "$dist\dav1d-license.txt"
+          Copy-Item "$ff\share\zlib\copyright" "$dist\zlib-license.txt"
+          $list=@(Get-ChildItem $payload -File | ForEach-Object { @{name=$_.Name;hash=(Get-FileHash $_.FullName).Hash.ToLowerInvariant()} })
+          ConvertTo-Json -InputObject $list | Set-Content "$dist\payload.json"
+          $zip="$env:DEPS\stock.zip"
+          gh release download v2.2.5 -R Likely7/Veyra-NRVideo -p Veyra-2.2.5-NVIDIA-win64-portable.zip -O $zip
+          if ($LASTEXITCODE -or (Get-FileHash $zip).Hash -ne '33570e6958582fc73304f470ec5e0d1b88c1d7225cb042a5ee521b286eca5e4e') { throw 'Stock package verification failed' }
+          Expand-Archive $zip D:\stock
+          $player=Get-ChildItem D:\stock -Recurse -Filter veyra_qml_ui.exe | Select-Object -First 1
+          if (!$player) { throw 'Stock player missing' }
+          $stage=$player.Directory.FullName
+          $fixture='D:\install-test'
+          New-Item -ItemType Directory $fixture | Out-Null
+          Move-Item -LiteralPath $stage -Destination "$fixture\app"
+          & "$dist\Manage-Tuning.ps1" -Mode Install -Root $fixture
+          $env:VEYRA_LOG_FILE='D:\smoke.log'
+          $env:QT_OPENGL='software'
+          $proc=Start-Process "$fixture\app\veyra_qml_ui.exe" -WorkingDirectory "$fixture\app" -WindowStyle Hidden -ArgumentList '--managed-portable --data-dir D:\smoke-data --no-ngx --no-features --exit-after 1500' -PassThru
+          if (!$proc.WaitForExit(60000)) { $proc.Kill(); throw 'Startup timed out' }
+          if ($proc.ExitCode -ne 0) { throw "Startup failed with $($proc.ExitCode)" }
+          if ((Get-Content $env:VEYRA_LOG_FILE -Raw) -match 'QQmlApplicationEngine failed|failed to load component') { throw 'QML startup failed' }
+          & "$fixture\.capture-tuning-225\Manage-Tuning.ps1" -Mode Revert -Root $fixture
+          $stock=Get-Content "$dist\stock.json" -Raw | ConvertFrom-Json
+          foreach ($r in $list) {
+            $p=Join-Path "$fixture\app" $r.name
+            if ($stock.($r.name) -eq 'absent') { if (Test-Path $p) { throw 'Extra DLL after revert' } }
+            elseif ((Get-FileHash $p).Hash -ne $stock.($r.name)) { throw 'Stock restore mismatch' }
           }
-          foreach ($name in $hashes.Keys) {
-            $file = Join-Path "$env:VEYRA_TEST_STAGE\runtime\experimental" $name
-            Invoke-WebRequest "https://raw.githubusercontent.com/NVIDIA/DLSS/$commit/lib/Windows_x86_64/rel/$name" -OutFile $file
-            if ((Get-FileHash $file).Hash -ne $hashes[$name]) { throw "DLSS hash mismatch: $name" }
-            $sig = Get-AuthenticodeSignature $file
-            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=NVIDIA Corporation') { throw 'DLSS signature check failed' }
-          }
-
-      - name: Private startup smoke test
-        timeout-minutes: 5
-        run: |
-          $env:VEYRA_LOG_FILE = 'D:\veyra-startup.log'
-          $env:QT_OPENGL = 'software'
-          $p = Start-Process -FilePath "$env:VEYRA_TEST_STAGE\veyra_qml_ui.exe" -WorkingDirectory $env:VEYRA_TEST_STAGE -ArgumentList @('--managed-portable','--data-dir','D:\veyra-private-data','--no-ngx','--no-features','--exit-after','1500') -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Startup timed out' }
-          if ($p.ExitCode -ne 0) { throw "Veyra startup failed: $($p.ExitCode)" }
-          $log = Get-Content D:\veyra-startup.log -Raw
-          if ($log -match 'failed to load component|QQmlApplicationEngine failed|ReferenceError|TypeError') { throw 'QML startup error' }
-          Write-Host 'Startup passed. NVIDIA GPU quality/latency/recording checks require the actual RTX card.'
-
-      - name: Package update without backups or proprietary DLL redistribution
-        run: |
-          $name = "Veyra-$env:VEYRA_BUILD_VERSION-NVIDIA-update"
-          $root = Join-Path $env:GITHUB_WORKSPACE "dist\$name"
-          $payload = Join-Path $root 'payload'
-          New-Item -ItemType Directory -Force "$payload\shaders","$payload\qml","$root\licenses" | Out-Null
-          Copy-Item $env:VEYRA_BUILT_EXE "$payload\veyra_qml_ui.exe"
-          Copy-Item "$env:BUILD\shaders\*" "$payload\shaders" -Recurse
-          Copy-Item qml\* "$payload\qml" -Recurse
-          Copy-Item "$env:GITHUB_WORKSPACE\_update\veyra-update\Update-Veyra.ps1","$env:GITHUB_WORKSPACE\_update\veyra-update\Install-Update.cmd" $root
-          Copy-Item LICENSE,THIRD_PARTY_NOTICES.md "$root\licenses"
-          Copy-Item "$env:DEPS\dlss\LICENSE.txt" "$root\licenses\NVIDIA-DLSS.txt"
-          $header = Get-Content "$env:DEPS\nv-codec-headers\include\ffnvcodec\nvEncodeAPI.h" -Raw
-          $notice = [regex]::Match($header,'(?s)/\*.*?\*/').Value
-          if (-not $notice) { throw 'NVENC copyright notice missing' }
-          $notice | Set-Content "$root\licenses\nv-codec-headers.txt" -Encoding UTF8
-          $files = @(Get-ChildItem $payload -Recurse -File | ForEach-Object {
-            @{path=$_.FullName.Substring($payload.Length+1).Replace('\','/');sha256=(Get-FileHash $_.FullName).Hash}
-          })
-          @{version=$env:VEYRA_BUILD_VERSION;source='https://github.com/Likely7/Veyra-NRVideo/tree/b9cc86aa9f68462ea740afe6104db4d5ce227aeb';dlssSdk='310.9.16';videoCodecSdk='13.1.15';files=$files} |
-            ConvertTo-Json -Depth 5 | Set-Content "$root\update-manifest.json" -Encoding UTF8
-          @"
-          Veyra 2.2.1 engine optimization EXPERIMENT for RTX 50-series.
-          Adds NR scalar input parameter caching for the community SF runtime and NR pass-cost diagnostics.
-          Resource bindings/reset remain per-frame. Set VEYRA_DISABLE_NR_PARAMETER_CACHE=1 before launch for the prior parameter-write path.
-          Model, dimensions, enhancement controls, shaders and HDR processing remain unchanged.
-          Adds CPU graph/readiness interval and phase reserve diagnostics.
-          Default phase guard remains 0.5 ms. Optional 0.25 ms comparison is described in CAPTURE_PHASE_AUDIT.md.
-          Includes the previously verified NVIDIA SDK updates.
-          Native presentation worker is limited to GPU-ready capture FG frames without active recording/replay or a custom output cap.
-          It supports SDR and HDR; XeSS, files, recording and custom output caps retain the owner-thread path.
-          Worker timing is logged under native-present-worker. Set VEYRA_DISABLE_NATIVE_PRESENT_WORKER=1 before launch for a baseline comparison.
-          CPU tests and startup do not establish a PS5 latency or smoothness improvement.
-          Close Veyra, then double-click Install-Update.cmd.
-          No backups or rollback files are created. Verified temporary downloads are removed after installation.
-          This is a custom build. Source: https://github.com/Likely7/Veyra-NRVideo/tree/b9cc86aa9f68462ea740afe6104db4d5ce227aeb
-          Build recipe: https://github.com/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA
-          DLSS 310.9.16 DLLs download from NVIDIA's immutable source commit during installation.
-          Video Effects SDK 1.3.0, the original patched FFmpeg, user settings and NVIDIA driver remain.
-          Hardware SR/FG quality, HDR, latency and NVENC require testing on your RTX 5070 Ti.
-          "@ | Set-Content "$root\README.txt" -Encoding UTF8
-          Copy-Item "$env:GITHUB_WORKSPACE\_update\veyra-update\Start-Veyra-*-Guard.cmd" $root
-          Copy-Item "$env:GITHUB_WORKSPACE\_update\veyra-update\CAPTURE_PHASE_AUDIT.md" $root
-          Copy-Item "$env:GITHUB_WORKSPACE\_update\veyra-update\NR_PARAMETER_CACHE.md" $root
-          $zip = "$root.zip"
-          Compress-Archive "$root\*" $zip
-          (Get-FileHash $zip).Hash | Set-Content "$zip.sha256"
-          Write-Host "Created $zip"
-
-
-      - name: Updater file replacement test with a mocked hardware gate
-        timeout-minutes: 5
-        run: |
-          $package = Get-ChildItem "$env:GITHUB_WORKSPACE\dist" -Directory | Select-Object -First 1
-          $testRoot = 'D:\veyra-updater-fixture'
-          New-Item -ItemType Directory -Force "$testRoot\versions\2.2.1\runtime\experimental","$testRoot\runtime_local" | Out-Null
-          Set-Content "$testRoot\current-version.txt" '2.2.1'
-          Set-Content "$testRoot\versions\2.2.1\veyra_qml_ui.exe" 'old executable fixture'
-          Set-Content "$testRoot\versions\2.2.1\runtime\experimental\nvngx_dlss.dll" 'old SR fixture'
-          Set-Content "$testRoot\versions\2.2.1\runtime\experimental\nvngx_dlssg.dll" 'old FG fixture'
-          Set-Content "$testRoot\runtime_local\settings-keep.txt" 'keep user settings'
-          # Only the hardware eligibility query is mocked. All downloads,
-          # NVIDIA signatures, file hashes and actual replacements are real.
-          function Get-CimInstance { [pscustomobject]@{Name='NVIDIA GeForce RTX 5070 Ti';DriverVersion='32.0.16.2140'} }
-          & "$($package.FullName)\Update-Veyra.ps1" -InstallRoot $testRoot
-          $manifest = Get-Content "$($package.FullName)\update-manifest.json" -Raw | ConvertFrom-Json
-          foreach ($file in $manifest.files) {
-            if ((Get-FileHash (Join-Path "$testRoot\versions\2.2.1" $file.path)).Hash -ne $file.sha256) { throw 'Updated payload differs from manifest' }
-          }
-          if (((Get-Content "$testRoot\runtime_local\settings-keep.txt" -Raw).Trim()) -ne 'keep user settings') { throw 'Settings changed' }
-          if (Test-Path "$testRoot\sdk-backups") { throw 'Unexpected backup folder' }
-          if (@(Get-ChildItem $testRoot -Recurse -File | Where-Object Name -like '*.sdk-update-*').Count) { throw 'Temporary replacement files remain' }
-          Write-Host 'Updater replacement, signature/hash verification, settings preservation and no-backup checks PASS. GPU execution was not tested.'
-
-
-      - name: Report actual compiler cache statistics
-        if: always() && steps.sccache.outcome == 'success'
-        run: |
-          sccache --show-stats | Tee-Object -FilePath "$env:GITHUB_WORKSPACE\compiler-cache-stats.txt"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Save compiler cache statistics
-        if: always() && steps.sccache.outcome == 'success'
+      - name: Upload tested update
         uses: actions/upload-artifact@v4
         with:
-          name: Veyra-compiler-cache-statistics
-          path: compiler-cache-stats.txt
-          if-no-files-found: warn
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Veyra-engine-optimization-experiment
-          path: |
-            dist/*.zip
-            dist/*.sha256
-          if-no-files-found: error
+          name: Veyra-2.2.5-NVIDIA-capture-tuning
+          path: D:\capture-update

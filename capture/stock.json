@@ -1,0 +1,12 @@
+{
+  "avcodec-63.dll": "be59c6fbfc5e221c34ce8dc124f053b90fcefb5bf00c88ce4f5943a9b008dec1",
+  "avfilter-12.dll": "0edccae0f64fc0b9214cc60f0ad9552dc6d1d0b0dbd57dc287ea6d308343aa76",
+  "avformat-63.dll": "b7f3f20254bc3872eff663589a2f9d7ec66b37202777eb121f381313e4028327",
+  "avutil-61.dll": "5d5f254a13a66ac15723740ed2a68f879a103f88b9b18f0c29c95914a1afcba2",
+  "dav1d.dll": "38e09f960822a081fc46fc296fb3ef5f841d1a6c15a39f20684c2f9d88a9fc52",
+  "swresample-7.dll": "02f15f10e42c0ccabd723e00e520cbb4cc66fff24f691b075b8b1515a0d2efb8",
+  "swscale-10.dll": "acd74a4017232a872ab9b5dfb4242dc21fd58aae6dd0fbbafe0df564a645cd96",
+  "veyra_qml_ui.exe": "a7a554dac84f3c83cd5e8262502dfa6fb90d8c5fb67a9be60951c58c99a47fdb",
+  "zlib1.dll": "absent",
+  "zlib.dll": "absent"
+}
