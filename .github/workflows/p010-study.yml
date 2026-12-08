@@ -27,7 +27,10 @@ jobs:
         run: |
           python capture/study/make_inputs.py
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          cl /nologo /O2 /EHsc /std:c++20 /I study capture/study/compare.cpp /Fe:study/compare.exe
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          & study/compare.exe
-          exit $LASTEXITCODE
+          foreach ($variant in 'STUDY_PLANE_COPY','STUDY_EQUAL_BLOCK') {
+            Write-Host "VARIANT $variant"
+            cl /nologo /O2 /EHsc /std:c++20 /D$variant /I study capture/study/compare.cpp /Fe:study/compare.exe
+            if ($LASTEXITCODE) {exit $LASTEXITCODE}
+            & study/compare.exe
+            if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          }

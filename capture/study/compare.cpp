@@ -1,5 +1,9 @@
 #include "Baseline.h"
-#include "Candidate.h"
+#if defined(STUDY_PLANE_COPY)
+#include "PlaneCopy.h"
+#else
+#include "EqualBlock.h"
+#endif
 #include <array>
 #include <chrono>
 #include <cstdio>
