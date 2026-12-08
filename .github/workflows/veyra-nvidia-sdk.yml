@@ -330,6 +330,15 @@ jobs:
           $exe.VersionInfo | Format-List FileVersion,ProductVersion
           "VEYRA_BUILT_EXE=$($exe.FullName)" | Out-File -Append $env:GITHUB_ENV
 
+      - name: Run capture scheduling regression tests
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach ($target in 'veyra_live_timing_tests','veyra_frame_pacing_repair_tests','veyra_realtime_preview_tests','veyra_presentation_worker_tests') {
+            cmake --build $env:BUILD --target $target --parallel 2
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "$env:BUILD\$target.exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Assemble and verify the update against the stock player
         timeout-minutes: 20
         run: |
@@ -339,6 +348,7 @@ jobs:
           $payload="$dist\payload"
           New-Item -ItemType Directory -Force $payload | Out-Null
           Copy-Item "$kit\*.cmd","$kit\Manage-Tuning.ps1","$kit\stock.json" $dist
+          Copy-Item "$kit\README.md" $dist
           Copy-Item $env:VEYRA_BUILT_EXE $payload
           $ff="$env:DEPS\vcpkg\installed\x64-windows"
           foreach ($name in 'avcodec-63.dll','avformat-63.dll','avfilter-12.dll','avutil-61.dll','swscale-10.dll','swresample-7.dll','dav1d.dll') {

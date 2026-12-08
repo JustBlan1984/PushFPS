@@ -27,7 +27,7 @@ try {
     if (Get-Process -Name 'veyra','veyra_qml_ui','veyra_update_worker','veyra_frame_analyzer' -ErrorAction SilentlyContinue) { throw 'Close Veyra and its updater, then run this command again.' }
     $record = Join-Path $backup 'files.json'
     if ($Mode -eq 'Install' -and !(Test-Path -LiteralPath $record)) {
-        $list = @(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'payload.json') | ConvertFrom-Json)
+        $list = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'payload.json') | ConvertFrom-Json)
         foreach ($row in $list) {
             $prop = $stock.PSObject.Properties[$row.name]
             if (!$prop -or $row.hash -notmatch '^[0-9a-f]{64}$') { throw 'Invalid payload manifest.' }
@@ -49,7 +49,7 @@ try {
         ReplaceFile (Join-Path $PSScriptRoot 'payload.json') $record
     }
     if (!(Test-Path -LiteralPath $record)) { Write-Host 'No installation to revert.'; return }
-    $list = @(Get-Content -Raw -LiteralPath $record | ConvertFrom-Json)
+    $list = (Get-Content -Raw -LiteralPath $record | ConvertFrom-Json)
     foreach ($row in $list) {
         $name=$row.name
         if (!$stock.PSObject.Properties[$name] -or $row.hash -notmatch '^[0-9a-f]{64}$') { throw 'Invalid rollback inventory.' }
