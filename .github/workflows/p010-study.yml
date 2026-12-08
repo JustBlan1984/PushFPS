@@ -1,0 +1,33 @@
+name: Measure P010 repeat detection
+on:
+  push:
+    branches: ['veyra/capture-copy-study']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Likely7/Veyra-NRVideo
+          ref: 4be50a12a51dbb874a9f973ce7451ea610d8d710
+          path: pinned
+          persist-credentials: false
+          sparse-checkout: include/veyra/pipeline
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Verify parity and time both paths
+        shell: pwsh
+        run: |
+          python capture/study/make_inputs.py
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          cl /nologo /O2 /EHsc /std:c++20 /I study capture/study/compare.cpp /Fe:study/compare.exe
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          & study/compare.exe
+          exit $LASTEXITCODE
