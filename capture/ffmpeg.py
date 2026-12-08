@@ -24,4 +24,8 @@ if recipe.count(anchor) != 1:
 for patch in patches:
     shutil.copyfile(patch, dest / patch.name)
 recipe = recipe.replace(anchor, anchor + "".join(f"        {p.name}\n" for p in patches))
+flag='set(OPTIONS "--enable-pic --disable-doc --enable-runtime-cpudetect --disable-autodetect")'
+if recipe.count(flag) != 1:
+    raise ValueError("Unexpected FFmpeg options")
+recipe = recipe.replace(flag, flag + '\nstring(APPEND OPTIONS " --disable-encoders --disable-muxers --disable-network")')
 port.write_text(recipe,encoding="utf-8",newline="\n")

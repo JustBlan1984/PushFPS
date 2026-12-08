@@ -1,6 +1,8 @@
-# Veyra 2.2.5 NVIDIA capture update
+# Veyra 2.2.5 · PS5 capture only
 
 Close Veyra, extract the entire ZIP, and run `Install.cmd`. Launch Veyra with your existing shortcut. The installer verifies the stock file hashes and saves a rollback copy before replacing files. To restore, close Veyra and run `Revert-to-stock.cmd`. Another copy of the revert command and its helper is stored in `.capture-tuning-225` inside your Veyra installation. Run the revert command before applying a future official update.
+
+Select the Elgato capture device and HDMI audio input, then choose **Start capture**. F11 toggles fullscreen. The dedicated interface uses the existing capture, enhancement and presentation preferences. The variant excludes PS5 Remote Play, Moonlight, Xbox streaming, the active HTTP and IPC playback endpoints, video encoders, replay and virtual camera output. The HDMI capture settings panel replaces the general media pages.
 
 With compatible 60→30 capture, 2× NVIDIA VFG and FG Smooth enabled, the smoothing reserve gradually decreases after 60 consecutive regular content pairs. Scene changes and irregular cadence restore the normal reserve. FG Smooth off uses stock pacing. Stall diagnostics keep the first detailed event and count additional stalls with the worst observed time. FFmpeg uses the 9.1 release with Veyra’s H.264 patch and its bounded D3D12 deinterlacing allocator port. The D3D12 decoder pool fix is upstream in 9.1. Your preferences stay in your current profile.
 
