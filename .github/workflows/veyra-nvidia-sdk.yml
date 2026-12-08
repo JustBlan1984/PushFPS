@@ -375,6 +375,9 @@ jobs:
           Move-Item -LiteralPath $stage -Destination "$fixture\app"
           & "$dist\Manage-Tuning.ps1" -Mode Install -Root $fixture
           $env:VEYRA_LOG_FILE='D:\smoke.log'
+          $env:VEYRA_TEST_APP="$fixture\app"
+          python -c "import os, ctypes; p=os.environ['VEYRA_TEST_APP']; libs=os.add_dll_directory(p); lib=ctypes.CDLL(os.path.join(p,'avutil-61.dll')); lib.av_version_info.restype=ctypes.c_char_p; v=lib.av_version_info().decode(); print('Staged FFmpeg',v); assert v.startswith('9.1') or v.startswith('n9.1'),v"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:QT_OPENGL='software'
           $proc=Start-Process "$fixture\app\veyra_qml_ui.exe" -WorkingDirectory "$fixture\app" -WindowStyle Hidden -ArgumentList '--managed-portable --data-dir D:\smoke-data --no-ngx --no-features --exit-after 1500' -PassThru
           if (!$proc.WaitForExit(60000)) { $proc.Kill(); throw 'Startup timed out' }
@@ -390,5 +393,5 @@ jobs:
       - name: Upload tested update
         uses: actions/upload-artifact@v4
         with:
-          name: Veyra-2.2.5-NVIDIA-capture-tuning
+          name: Veyra-2.2.5-NVIDIA-FFmpeg-9.1-capture-tuning
           path: D:\capture-update
