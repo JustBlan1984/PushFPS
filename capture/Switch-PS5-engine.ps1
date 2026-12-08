@@ -4,6 +4,9 @@ param(
     [string]$Root = (Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\Veyra-PS5-Capture-Repair')
 )
 $ErrorActionPreference = 'Stop'
+if (!(Test-Path -LiteralPath (Join-Path $Root 'Start.ps1') -PathType Leaf)) {
+    throw "Cannot find the PS5 player launcher in '$Root'. If you moved it, drag the folder containing Play-PS5.cmd onto the update command. If it was deleted, restore Veyra-PS5-Capture-Repair and run Play-PS5.cmd once."
+}
 $Root = (Resolve-Path -LiteralPath $Root).Path
 $start = Join-Path $Root 'Start.ps1'
 $original = Join-Path $Root 'Start.before-engine-update.ps1'
@@ -13,7 +16,8 @@ $baselineExe = '48746035AB485D1BA7094B1D49572B887984DD754D919B300B94D0330CA21073
 $manifestHash = '4B72DAAA3777E7C9A197EF3D90BFF4AD02904498FCA318C0970495C3D8F7147A'
 $current = Join-Path $Root 'PS5-player-menus'
 $source = Join-Path $PSScriptRoot 'payload\veyra_qml_ui.exe'
-$entry = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'payload.json') -Raw | ConvertFrom-Json | Where-Object { $_.name -eq 'veyra_qml_ui.exe' })
+$rows = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'payload.json') -Raw | ConvertFrom-Json
+$entry = @($rows | Where-Object { $_.name -eq 'veyra_qml_ui.exe' })
 if ($entry.Count -ne 1 -or $entry[0].hash -notmatch '^[0-9a-f]{64}$') { throw 'Invalid engine manifest.' }
 $digest = $entry[0].hash.ToUpperInvariant()
 $name = 'PS5-engine-' + $digest.Substring(0,12)
