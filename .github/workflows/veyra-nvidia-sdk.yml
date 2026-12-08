@@ -304,7 +304,7 @@ jobs:
           $dist='D:\capture-update'
           $payload="$dist\payload"
           New-Item -ItemType Directory -Force $payload | Out-Null
-          Copy-Item "$kit\*.cmd","$kit\Manage-Tuning.ps1","$kit\stock.json" $dist
+          Copy-Item "$kit\*.cmd","$kit\Manage-Tuning.ps1","$kit\Switch-PS5-engine.ps1","$kit\stock.json" $dist
           Copy-Item "$kit\README.md" $dist
           Copy-Item $env:VEYRA_BUILT_EXE $payload
           $ff="$env:DEPS\vcpkg\installed\x64-windows"
@@ -364,12 +364,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python "$kit\check-codecs.py" "$fixture\app"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:VEYRA_CAPTURE_FULL_MENUS='1'
           $env:QT_OPENGL='software'
           $proc=Start-Process "$fixture\app\veyra_qml_ui.exe" -WorkingDirectory "$fixture\app" -WindowStyle Hidden -ArgumentList '--managed-portable --data-dir D:\smoke-data --no-ngx --no-features --exit-after 1500' -PassThru
           if (!$proc.WaitForExit(60000)) { $proc.Kill(); throw 'Startup timed out' }
           if (Test-Path $env:VEYRA_LOG_FILE) { Get-Content $env:VEYRA_LOG_FILE -Tail 45 }
           if ($proc.ExitCode -ne 0) { throw "Startup failed with $($proc.ExitCode)" }
           if ((Get-Content $env:VEYRA_LOG_FILE -Raw) -match 'QQmlApplicationEngine failed|failed to load component') { throw 'QML startup failed' }
+          if (!(Select-String -Quiet -LiteralPath $env:VEYRA_LOG_FILE -SimpleMatch 'stage=qml-window-ready')) { throw 'Full Veyra window did not become ready' }
           & "$fixture\.capture-tuning-225\Manage-Tuning.ps1" -Mode Revert -Root $fixture
           $stock=Get-Content "$dist\stock.json" -Raw | ConvertFrom-Json
           foreach ($r in $list) {

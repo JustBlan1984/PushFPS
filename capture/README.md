@@ -1,6 +1,8 @@
 # Veyra 2.2.5 · PS5 capture only
 
-Close Veyra, extract the entire ZIP, and run `Install.cmd`. Launch Veyra with your existing shortcut. The installer verifies the stock file hashes and saves a rollback copy before replacing files. To restore, close Veyra and run `Revert-to-stock.cmd`. Another copy of the revert command and its helper is stored in `.capture-tuning-225` inside your Veyra installation. Run the revert command before applying a future official update.
+For an existing **Veyra-PS5-Capture-Repair** installation, extract this ZIP and run **Update-my-PS5-engine.cmd**. Installation can finish while you play. After closing Veyra, your usual **Play-PS5.cmd** opens the new engine with your existing menus and PS5 settings. **Revert-my-PS5-engine.cmd** selects the previous capture engine. The update requires about 1.1 GiB for a separate runtime. For a moved installation, drag its repair folder onto either command.
+
+For a stock installation, close Veyra, extract the entire ZIP, and run `Install.cmd`. Launch Veyra with your existing shortcut. The installer verifies the stock file hashes and saves a rollback copy before replacing files. To restore, close Veyra and run `Revert-to-stock.cmd`. Another copy of the revert command and its helper is stored in `.capture-tuning-225` inside your Veyra installation. Run the revert command before applying a future official update.
 
 Select the Elgato capture device and HDMI audio input, then choose **Start capture**. F11 toggles fullscreen. The dedicated interface uses the existing capture, enhancement and presentation preferences. The variant excludes PS5 Remote Play, Moonlight, Xbox streaming, the active HTTP and IPC playback endpoints, video encoders, replay and virtual camera output. The HDMI capture settings panel replaces the general media pages.
 
