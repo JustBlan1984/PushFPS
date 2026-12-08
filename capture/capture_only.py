@@ -1,8 +1,10 @@
 """Create a PS5 HDMI capture-only variant of the pinned Veyra source tree."""
 from pathlib import Path
 import shutil
+import subprocess
 
 assets = Path(__file__).resolve().parent
+subprocess.run(["git", "apply", "--ignore-space-change", str(assets / "capture-timing.patch")], check=True)
 def replace(text, old, new):
     if text.count(old) != 1:
         raise ValueError(f"Unexpected Veyra source around {old[:72]!r}")
@@ -35,7 +37,11 @@ main=section(main,"    // ExportJobManager relaunches","    // Use exactly the s
     '    if (argc > 1 && std::strcmp(argv[1], "--export-worker") == 0) return 2;\n\n')
 main=section(main,"    const QString ipcPipeName =", "    const bool quietStartupFailure")
 main=section(main,"    // Custom (Chrome bridge): local HTTP", "    // Qt reports QML failures")
-main=replace(main,'engine.loadFromModule("Veyra", "Main");','engine.load(QUrl(QStringLiteral("qrc:/ps5/Ps5Capture.qml")));')
+main=replace(main,'engine.loadFromModule("Veyra", "Main");','''if (qEnvironmentVariableIntValue("VEYRA_CAPTURE_FULL_MENUS") == 1) {
+        engine.loadFromModule("Veyra", "Main");
+    } else {
+        engine.load(QUrl(QStringLiteral("qrc:/ps5/Ps5Capture.qml")));
+    }''')
 main=section(main,"    QTimer startupOpen;", "    const int rc = app.exec();",'''    profileInstance.listen(reinterpret_cast<HWND>(window->winId()), [window](const QString&) {
         window->raise();
         window->requestActivate();

@@ -1,0 +1,170 @@
+--- a/src/engine/EngineController.cpp
++++ b/src/engine/EngineController.cpp
+@@ -4150,7 +4150,7 @@
+                         autoNrControl.reset(now,graph->autoNrLevel());autoNrRevision=options.settings.revision;
+                     }
+                     if(reset)autoNrControl.discardObservations(now);
+-                    const auto timing=frameFlow->snapshot(now,false).enhancementProcessing;
++                    const auto timing=frameFlow->enhancementTiming(now);
+                     const bool nrBudgetHalf=isCapture&&isCaptureHalfRate(options.settings.content)&&CaptureHalfRate::supported(activeSource->info().averageFps);
+                     const bool nrBudgetDedup=isCapture&&!isImage&&!legacyCadence&&dedupContent(options.settings.content);
+                     const double effectiveNrFps=nrBudgetDedup&&contentDedup.contentFps()>0.01?contentDedup.contentFps():
+@@ -4192,10 +4192,11 @@
+                         nrReuseControl.reset(now,graph->nrReuseLevel());nrReuseRevision=options.settings.revision;
+                     }
+                     if(reset)nrReuseControl.discardObservations(now);
+-                    const auto flow=frameFlow->snapshot(now,false);
++                    using Stage = diagnostics::GpuStage;
++                    const auto layers = frameFlow->gpuTimings<Stage::NrLayer0, Stage::NrLayer1,
++                        Stage::NrLayer2, Stage::NrLayer3>(now);
+                     std::optional<double> nrMs;
+-                    for(auto stage:{diagnostics::GpuStage::NrLayer0,diagnostics::GpuStage::NrLayer1,diagnostics::GpuStage::NrLayer2,diagnostics::GpuStage::NrLayer3}){
+-                        const auto& a=flow.gpuTiming[size_t(stage)];
++                    for (const auto& a : layers) {
+                         // Reused frames add zero-length samples, so the mean is per
+                         // source frame; the P95 is the cost of one inference.
+                         if(a.samples&&a.p95&&std::isfinite(*a.p95))nrMs=nrMs.value_or(0)+*a.p95;
+@@ -5159,7 +5160,7 @@
+                                     cost=b+vfgFastFgMs;
+                                 }else if(previous->output.fgReduced){
+                                     const double single=previous->output.fgFast?(vfgFastFgMs>0.0?vfgFastFgMs/double(std::max(1u,previewFgMultiplier-1)):4.5):
+-                                        (frameFlow?frameFlow->snapshot(start,false).gpuTiming[size_t(diagnostics::GpuStage::Fg1)].p95.value_or(0.0):0.0);
++                                        (frameFlow?frameFlow->gpuTimings<diagnostics::GpuStage::Fg1>(start)[0].p95.value_or(0.0):0.0);
+                                     cost=single>0.0?std::optional<double>{b+single}:fgBudget.predicted(start,previous->output.historyReset||previous->output.fgRecovery);
+                                 }else{
+                                     cost=fgBudget.predicted(start,previous->output.historyReset||previous->output.fgRecovery);
+@@ -5350,7 +5351,7 @@
+                             options.settings.frameGenerationBackend==FrameGenerationBackend::Dlss)){
+                             std::optional<double> first=options.settings.frameGenerationBackend==FrameGenerationBackend::Rife?
+                                 fgBudget.singleInterpolationCost(now):
+-                                (frameFlow?frameFlow->snapshot(now,false).gpuTiming[size_t(diagnostics::GpuStage::Fg1)].p95:std::optional<double>{});
++                                (frameFlow?frameFlow->gpuTimings<diagnostics::GpuStage::Fg1>(now)[0].p95:std::optional<double>{});
+                             if(!first&&options.settings.frameGenerationBackend!=FrameGenerationBackend::Rife){
+                                 const double chosenEst=smoothPromoted3x&&vfgChosenFgMs>0.0?vfgChosenFgMs:std::max(0.0,fgBudget.predicted(now,false).value_or(base)-base);
+                                 if(chosenEst>0)first=chosenEst/double(std::max(1u,previewFgMultiplier-1));
+@@ -5444,7 +5445,7 @@
+                             const auto began=std::chrono::duration_cast<std::chrono::nanoseconds>(previous->processStart.time_since_epoch()).count()/100;
+                             auto cost=previous->output.fgEvaluated?fgBudget.predicted(start,previous->output.historyReset||previous->output.fgRecovery):fgBudget.baseCost(start);
+                             if(vfgMeasuredReducedQueue&&options.settings.frameGenerationBackend==FrameGenerationBackend::Vfg&&previous->output.fgReduced){
+-                                const auto first=frameFlow->snapshot(start,false).gpuTiming[size_t(diagnostics::GpuStage::Fg1)].p95;
++                                const auto first=frameFlow->gpuTimings<diagnostics::GpuStage::Fg1>(start)[0].p95;
+                                 const auto measured=vfgQueuedGroupCost(cost,fgBudget.baseCost(start),first,true,previous->output.fgEvaluated,previous->output.historyReset||previous->output.fgRecovery);
+                                 if(cost&&measured&&*measured<*cost&&start>=nextVfgQueueLog){nextVfgQueueLog=start+10000000;
+                                     veyra::log::info("vfg-queue-budget",std::format("source={} queuedReduced=2X requested={} fullEstimateMs={:.3f} singleEstimateMs={:.3f} (base plus measured first interpolation; deadlines unchanged)",previous->output.batch.identity.sourceFrameId,options.fgMultiplier,*cost,*measured));}
+@@ -6651,9 +6652,10 @@
+                                 }
+                             }
+                             if(didPresent&&!generated&&!rereadCached&&!paused_){
+-                                const auto stamp=host100ns();const auto stats=flow->snapshot(stamp,false);
+-                                const auto color=stats.gpuTiming[size_t(diagnostics::GpuStage::Color)].mean;
+-                                const auto blit=stats.gpuTiming[size_t(diagnostics::GpuStage::Blit)].mean;
++                                const auto stamp=host100ns();
++                                using Stage = diagnostics::GpuStage;
++                                const auto [colorTiming, blitTiming] = flow->gpuTimings<Stage::Color, Stage::Blit>(stamp);
++                                const auto color=colorTiming.mean, blit=blitTiming.mean;
+                                 std::optional<double> basic;
+                                 if(color&&blit)basic=*color+*blit+elapsed;
+                                 const auto estimate=enhancementDelayEstimate(delayEnhanced,isCapture,
+--- a/include/veyra/engine/FrameFlowWindow.h
++++ b/include/veyra/engine/FrameFlowWindow.h
+@@ -68,7 +68,42 @@
+         if(timingSize_==timing_.size()){timingHead_=(timingHead_+1)%timing_.size();--timingSize_;++metrics_.timingOverflow;}
+         timing_[(timingHead_+timingSize_++)%timing_.size()]={now,ms,stage};
+     }
++    // Call with mutex_ held. Control decisions and the dashboard share one cache.
++    void refreshStageTimings(int64_t now) const {
++        if (now < timingRefresh_) return;
++        for (auto& values : timingScratch_) values.clear();
++        for (size_t i = 0; i < timingSize_; ++i) {
++            const auto& sample = timing_[(timingHead_ + i) % timing_.size()];
++            if (sample.time > now - 10000000) timingScratch_[sample.stage].push_back(sample.ms);
++        }
++        for (size_t i = 0; i < stageCount; ++i) {
++            auto& values = timingScratch_[i];
++            auto& aggregate = aggregates_[i];
++            aggregate = {};
++            aggregate.samples = values.size();
++            if (values.empty()) continue;
++            double sum = 0;
++            for (double value : values) sum += value;
++            aggregate.mean = sum / values.size();
++            const size_t p = (values.size() * 95 + 99) / 100 - 1;
++            std::nth_element(values.begin(), values.begin() + p, values.end());
++            aggregate.p95 = values[p];
++        }
++        timingRefresh_ = now + 2500000;
++    }
+ public:
++    template<diagnostics::GpuStage... Stages>
++    auto gpuTimings(int64_t now) const {
++        static_assert(((unsigned(Stages) < gpuCount) && ...));
++        std::lock_guard lock(mutex_);
++        refreshStageTimings(now);
++        return std::array{aggregates_[unsigned(Stages)]...};
++    }
++    diagnostics::TimingAggregate enhancementTiming(int64_t now) const {
++        std::lock_guard lock(mutex_);
++        refreshStageTimings(now);
++        return aggregates_[enhancementIndex];
++    }
+     FrameFlowWindow(uint64_t session,pipeline::FrameIdentity id,int64_t now,std::shared_ptr<FrameCompletionRates> rates={}):rates_(rates?std::move(rates):std::make_shared<FrameCompletionRates>(now)){
+         metrics_.latest.sessionId=session;metrics_.latest.frame=id;
+         firstTimingEpoch_=lastTimingEpoch_=id.epoch;
+@@ -155,12 +190,7 @@
+             if(!latencyScratch_.empty()){latencyMean_=sum/latencyScratch_.size();const size_t p=(latencyScratch_.size()*95+99)/100-1;std::nth_element(latencyScratch_.begin(),latencyScratch_.begin()+p,latencyScratch_.end());latencyP95_=latencyScratch_[p];}
+             latencyRefresh_=now+2500000;
+         }
+-        if(now>=timingRefresh_){
+-            for(auto& v:timingScratch_)v.clear();
+-            for(size_t i=0;i<timingSize_;++i){const auto& s=timing_[(timingHead_+i)%timing_.size()];if(s.time>now-10000000)timingScratch_[s.stage].push_back(s.ms);}
+-            for(unsigned i=0;i<stageCount;++i){auto& a=aggregates_[i];auto& v=timingScratch_[i];a={};a.samples=v.size();if(v.empty())continue;double sum=0;for(auto ms:v)sum+=ms;a.mean=sum/v.size();const auto p=(v.size()*95+99)/100-1;std::nth_element(v.begin(),v.begin()+p,v.end());a.p95=v[p];}
+-            timingRefresh_=now+2500000;
+-        }
++        refreshStageTimings(now);
+         for(unsigned i=0;i<gpuCount;++i)m.gpuTiming[i]=aggregates_[i];
+         for(unsigned i=0;i<unsigned(diagnostics::CpuStage::Count);++i)m.cpuTiming[i]=aggregates_[gpuCount+i];
+         for(unsigned i=0;i<unsigned(diagnostics::PairTiming::Count);++i)m.pairTiming[i]=aggregates_[pairBegin+i];
+--- a/tests/unit/LivePresentationTimingTests.cpp
++++ b/tests/unit/LivePresentationTimingTests.cpp
+@@ -2927,5 +2927,41 @@
+               g.holdUntil(runStart, runStart + 19700) == 0,
+               "CudaSliceGuard::holdUntil honors probe100ns > 0 even when enabled=false");
+     }
++    {
++        using namespace veyra::diagnostics;
++        using Stage = GpuStage;
++        veyra::engine::FrameFlowWindow narrow(1,{4,5,6},0), dashboard(1,{4,5,6},0);
++        const auto same = [](const TimingAggregate& a, const TimingAggregate& b) {
++            return a.samples == b.samples && a.mean == b.mean && a.p95 == b.p95;
++        };
++        // Compare separate windows so a full read cannot prime the narrow one.
++        bool equivalent = true, sawSamples = false, expired = false;
++        for (int frame = 0; frame < 100; ++frame) {
++            const int64_t now = (frame + 1) * int64_t(333333);
++            if (frame < 60) {
++                GpuFrameTiming timing{};
++                timing.identity = {4,5,6};
++                for (auto stage : {Stage::Color, Stage::NrLayer0, Stage::Fg1, Stage::Blit}) {
++                    auto& sample = timing.gpu[size_t(stage)];
++                    sample = {SampleState::Measured, double((frame + unsigned(stage)) % 17), 1, 1001, 1000000};
++                }
++                narrow.gpuFrame(timing,now);
++                dashboard.gpuFrame(timing,now);
++            }
++            const auto pair = narrow.gpuTimings<Stage::Color, Stage::Blit>(now);
++            const auto layers = narrow.gpuTimings<Stage::NrLayer0, Stage::NrLayer1, Stage::Fg1>(now);
++            const auto total = narrow.enhancementTiming(now);
++            const auto full = dashboard.snapshot(now,false);
++            equivalent = equivalent && same(pair[0],full.gpuTiming[size_t(Stage::Color)])
++                && same(pair[1],full.gpuTiming[size_t(Stage::Blit)])
++                && same(layers[0],full.gpuTiming[size_t(Stage::NrLayer0)])
++                && same(layers[1],full.gpuTiming[size_t(Stage::NrLayer1)])
++                && same(layers[2],full.gpuTiming[size_t(Stage::Fg1)])
++                && same(total,full.enhancementProcessing);
++            if (frame == 59) sawSamples = pair[0].samples > 1 && layers[1].samples == 0;
++            if (frame == 99) expired = pair[0].samples == 0 && !pair[0].p95;
++        }
++        check(equivalent && sawSamples && expired,"capture timing reads match the dashboard through warmup, refresh and expiry");
++    }
+     return failed?1:0;
+ }
