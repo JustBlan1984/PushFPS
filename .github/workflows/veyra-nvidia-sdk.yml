@@ -76,6 +76,9 @@ jobs:
           python "$env:GITHUB_WORKSPACE\_update\capture\capture_only.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          git apply --ignore-space-change "$env:GITHUB_WORKSPACE\_update\capture\repeat-recovery.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Version and source identity
         run: |
           "VEYRA_BUILD_VERSION=2.2.5-capture.$env:GITHUB_RUN_NUMBER" | Out-File -Append $env:GITHUB_ENV
