@@ -320,7 +320,17 @@ jobs:
             $imports=@(dumpbin /nologo /dependents $binary)
             if ($LASTEXITCODE) { throw "Cannot inspect $binary" }
             foreach ($line in $imports) {
-              if ($line -notmatch '^\s+([A-Za-z0-9_.+-]+\.dll)\s*
+              if ($line -notmatch '^\s+([A-Za-z0-9_.+-]+\.dll)\s*$') { continue }
+              $name=$Matches[1]
+              $dest=Join-Path $payload $name
+              $candidate=Join-Path "$ff\bin" $name
+              Write-Host "$(Split-Path -Leaf $binary) imports $name"
+              if ((Test-Path -LiteralPath $candidate) -and !(Test-Path -LiteralPath $dest)) {
+                Copy-Item -LiteralPath $candidate -Destination $dest
+                $queue.Enqueue($dest)
+              }
+            }
+          }
           Copy-Item "$ff\share\ffmpeg\copyright" "$dist\FFmpeg-license.txt"
           Copy-Item "$ff\share\dav1d\copyright" "$dist\dav1d-license.txt"
           Copy-Item "$ff\share\zlib\copyright" "$dist\zlib-license.txt"
@@ -375,56 +385,6 @@ jobs:
           path: D:\capture-update
           if-no-files-found: ignore
           retention-days: 2
-      - name: Upload tested update
-        uses: actions/upload-artifact@v4
-        with:
-          name: Veyra-2.2.5-PS5-Capture-Only-FFmpeg-9.1
-          path: D:\capture-update
-) { continue }
-              $name=$Matches[1]
-              $dest=Join-Path $payload $name
-              $candidate=Join-Path "$ff\bin" $name
-              Write-Host "$(Split-Path -Leaf $binary) imports $name"
-              if ((Test-Path -LiteralPath $candidate) -and !(Test-Path -LiteralPath $dest)) {
-                Copy-Item -LiteralPath $candidate -Destination $dest
-                $queue.Enqueue($dest)
-              }
-            }
-          }
-          Copy-Item "$ff\share\ffmpeg\copyright" "$dist\FFmpeg-license.txt"
-          Copy-Item "$ff\share\dav1d\copyright" "$dist\dav1d-license.txt"
-          Copy-Item "$ff\share\zlib\copyright" "$dist\zlib-license.txt"
-          $list=@(Get-ChildItem $payload -File | ForEach-Object { @{name=$_.Name;hash=(Get-FileHash $_.FullName).Hash.ToLowerInvariant()} })
-          ConvertTo-Json -InputObject $list | Set-Content "$dist\payload.json"
-          $zip="$env:DEPS\stock.zip"
-          gh release download v2.2.5 -R Likely7/Veyra-NRVideo -p Veyra-2.2.5-NVIDIA-win64-portable.zip -O $zip
-          if ($LASTEXITCODE -or (Get-FileHash $zip).Hash -ne '33570e6958582fc73304f470ec5e0d1b88c1d7225cb042a5ee521b286eca5e4e') { throw 'Stock package verification failed' }
-          Expand-Archive $zip D:\stock
-          $player=Get-ChildItem D:\stock -Recurse -Filter veyra_qml_ui.exe | Select-Object -First 1
-          if (!$player) { throw 'Stock player missing' }
-          $stage=$player.Directory.FullName
-          $fixture='D:\install-test'
-          New-Item -ItemType Directory $fixture | Out-Null
-          Move-Item -LiteralPath $stage -Destination "$fixture\app"
-          & "$dist\Manage-Tuning.ps1" -Mode Install -Root $fixture
-          $env:VEYRA_LOG_FILE='D:\smoke.log'
-          $env:VEYRA_TEST_APP="$fixture\app"
-          python -c "import os, ctypes; p=os.environ['VEYRA_TEST_APP']; libs=os.add_dll_directory(p); lib=ctypes.CDLL(os.path.join(p,'avutil-61.dll')); lib.av_version_info.restype=ctypes.c_char_p; v=lib.av_version_info().decode(); print('Staged FFmpeg',v); assert v.startswith('9.1') or v.startswith('n9.1'),v"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python "$kit\check-codecs.py" "$fixture\app"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:QT_OPENGL='software'
-          $proc=Start-Process "$fixture\app\veyra_qml_ui.exe" -WorkingDirectory "$fixture\app" -WindowStyle Hidden -ArgumentList '--managed-portable --data-dir D:\smoke-data --no-ngx --no-features --exit-after 1500' -PassThru
-          if (!$proc.WaitForExit(60000)) { $proc.Kill(); throw 'Startup timed out' }
-          if ($proc.ExitCode -ne 0) { throw "Startup failed with $($proc.ExitCode)" }
-          if ((Get-Content $env:VEYRA_LOG_FILE -Raw) -match 'QQmlApplicationEngine failed|failed to load component') { throw 'QML startup failed' }
-          & "$fixture\.capture-tuning-225\Manage-Tuning.ps1" -Mode Revert -Root $fixture
-          $stock=Get-Content "$dist\stock.json" -Raw | ConvertFrom-Json
-          foreach ($r in $list) {
-            $p=Join-Path "$fixture\app" $r.name
-            if ($stock.($r.name) -eq 'absent') { if (Test-Path $p) { throw 'Extra DLL after revert' } }
-            elseif ((Get-FileHash $p).Hash -ne $stock.($r.name)) { throw 'Stock restore mismatch' }
-          }
       - name: Upload tested update
         uses: actions/upload-artifact@v4
         with:
