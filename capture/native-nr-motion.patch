@@ -1,0 +1,114 @@
+--- a/src/pipeline/EnhanceGraph.cpp
++++ b/src/pipeline/EnhanceGraph.cpp
+@@ -8,7 +8,8 @@
+ // created BEFORE descriptor views; FG warm-up evaluate precedes views; static
+ // views are created last. Per-frame execution uses the shared command slot
+ // ring (NR evaluates on a fresh list - snippet constraint).
+-#include "veyra/pipeline/EnhanceGraph.h"
++#include "veyra/pipeline/EnhanceGraph.h"
++#include "veyra/pipeline/NrMotionSharing.h"
+ #include "veyra/diagnostics/DiagnosticTrace.h"
+ #include "veyra/diagnostics/FrameTrace.h"
+ #include "veyra/pipeline/Lanczos2Reduce.h"
+@@ -1381,9 +1382,8 @@
+         if(!interNrProtectionRgba_)return false;
+     }
+     const bool needNrFlowTex=nrEnabled_&&(desc_.nrUsesFlow()||nrReusePass_!=nullptr);
+-    nrFlow_=makeTexture(context_.device(),needNrFlowTex?nrW_:1u,needNrFlowTex?nrH_:1u,DXGI_FORMAT_R16G16_FLOAT,true);
+     if(presentSinkFg())for(auto& motion:presentMotion_){motion=makeTexture(context_.device(),workW_,workH_,DXGI_FORMAT_R16G16_FLOAT,false);if(!motion)return false;}
+-    if(!residualRgba_||!nrFlow_)return false;
++    if(!residualRgba_)return false;
+     // Colour grade tables (v4): only allocated when the stage is enabled.
+     colorActive_=desc_.color.enabled&&!desc_.nodeColor(0);
+     if(colorActive_){
+@@ -1458,7 +1458,15 @@
+         }
+     }
+     confTex_ = makeTexture(context_.device(), nvofW_, nvofH_, DXGI_FORMAT_R8_UNORM, true);
+-    flowTex_ = makeTexture(context_.device(), nvofW_, nvofH_, DXGI_FORMAT_R16G16_FLOAT, true);
++    flowTex_ = makeTexture(context_.device(), nvofW_, nvofH_, DXGI_FORMAT_R16G16_FLOAT, true);
++    const bool borrowNrMotion = canBorrowNrMotion(
++        context_.adapter().isNvidia && desc_.frameGenerationBackend == engine::FrameGenerationBackend::Vfg,
++        needNrFlowTex && desc_.nrUsesFlow() && nvofStandalone_, !desc_.nrAutoPoolLayer,
++        desc_.nrReuse == engine::NrReuseMode::Off, nrW_, nrH_, nvofW_, nvofH_);
++    nrFlow_ = borrowNrMotion ? flowTex_ : makeTexture(context_.device(), needNrFlowTex ? nrW_ : 1u,
++        needNrFlowTex ? nrH_ : 1u, DXGI_FORMAT_R16G16_FLOAT, true);
++    if (!nrFlow_) return false;
++    if (borrowNrMotion) veyra::log::info("resolution", "NR reads native 2560x1440 dense motion directly");
+     depthTex_ = makeTexture(context_.device(), needDepthTex?workW_:1u, needDepthTex?workH_:1u, DXGI_FORMAT_R32_FLOAT, false);
+     // Valid placeholder descriptors keep disabled FG inexpensive. Enabling it
+     // is a graph rebuild, so no in-flight descriptor is resized in place.
+@@ -5407,7 +5415,11 @@
+             list->Dispatch((w+15)/16,(h+15)/16,1);tracker_.transition(list,output,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+         };
+         const bool needNrFlow=nrEnabled_&&(desc_.nrUsesFlow()||nrReusePass_!=nullptr);
+-        if(needNrFlow)adapt(nrFlow_.Get(),nrW_,nrH_,1);
++        if (needNrFlow) {
++            if (nrFlow_.Get() == flowTex_.Get())
++                tracker_.transition(list, flowTex_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++            else adapt(nrFlow_.Get(), nrW_, nrH_, 1);
++        }
+         if(hasBaseFlow_)adapt(baseFlow_.Get(),workW_,workH_,2);
+         // First DLSS uses first-result pixels. Each FSR pass uses its input pixels.
+         if(firstSrFlow_){
+--- /dev/null
++++ b/include/veyra/pipeline/NrMotionSharing.h
+@@ -0,0 +1,13 @@
++#pragma once
++#include <cstdint>
++
++namespace veyra::pipeline {
++// Only a read-only, full-sized motion input may borrow the dense flow texture.
++// Inference reuse can rewrite the layer motion to span multiple source frames.
++constexpr bool canBorrowNrMotion(bool nvidiaVfg, bool usesOpticalFlow, bool fixedSize,
++                                 bool reuseOff, uint32_t nrWidth, uint32_t nrHeight,
++                                 uint32_t flowWidth, uint32_t flowHeight) {
++    return nvidiaVfg && usesOpticalFlow && fixedSize && reuseOff &&
++           nrWidth == 2560 && nrHeight == 1440 && nrWidth == flowWidth && nrHeight == flowHeight;
++}
++}
+--- a/tests/unit/LivePresentationTimingTests.cpp
++++ b/tests/unit/LivePresentationTimingTests.cpp
+@@ -1,4 +1,5 @@
+ #define NOMINMAX
+ #include "veyra/engine/LivePresentationTiming.h"
+ #include "veyra/engine/LiveRepeatRecovery.h"
++#include "veyra/pipeline/NrMotionSharing.h"
+ #include "veyra/engine/LivePairLatency.h"
+@@ -3001,4 +3002,36 @@
+               "late GPU or normal latency leaves release unchanged");
+     }
++    {
++        using veyra::pipeline::canBorrowNrMotion;
++        check(canBorrowNrMotion(true,true,true,true,2560,1440,2560,1440) &&
++              !canBorrowNrMotion(true,true,true,true,2560,1440,1920,1080) &&
++              !canBorrowNrMotion(true,true,true,true,1920,1080,1920,1080) &&
++              !canBorrowNrMotion(true,true,true,false,2560,1440,2560,1440) &&
++              !canBorrowNrMotion(true,true,false,true,2560,1440,2560,1440) &&
++              !canBorrowNrMotion(true,false,true,true,2560,1440,2560,1440) &&
++              !canBorrowNrMotion(false,true,true,true,2560,1440,2560,1440),
++              "native NR motion requires a matching fixed extent and read-only motion");
++        bool identical = true;
++        for (int extent : {2560,1440}) {
++            for (int x = 0; x < extent; ++x) {
++                volatile float numerator = (float(x) + 0.5f) * float(extent);
++                identical = identical && int(numerator / float(extent)) == x;
++            }
++            // FlowAdapt.hlsl reads R16G16_FLOAT, scales in float, then writes R16G16_FLOAT.
++            // Check every finite half value, including signed zero and denormals.
++            for (unsigned bits = 0; bits < 65536; ++bits) {
++                const auto exponent = (bits >> 10) & 31u;
++                if (exponent == 31) continue;
++                const auto mantissa = int(bits & 1023u);
++                float value = exponent ? std::ldexp(float(1024 + mantissa),int(exponent)-25)
++                                       : std::ldexp(float(mantissa),-24);
++                if (bits & 32768) value = -value;
++                volatile float scaled = value * float(extent);
++                float adapted = scaled / float(extent);
++                identical = identical && adapted == value && std::signbit(adapted) == std::signbit(value);
++            }
++        }
++        check(identical,"full-resolution FlowAdapt selects the same texel and preserves finite motion components");
++    }
+     return failed?1:0;
+ }
