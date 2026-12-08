@@ -34,6 +34,18 @@ with tempfile.TemporaryDirectory() as tmp:
     tool = Path(tmp)/"make-overlay.py"
     tool.write_text(recipe, encoding="utf-8")
     subprocess.run([sys.executable,str(tool),str(vcpkg),str(source),str(overlay)],check=True)
+    # FFmpeg 9.0.3 moved ff_sws_chroma_pos outside CONFIG_UNSTABLE.
+    # Only the graph.c Vulkan guard from vcpkg patch 0052 is still needed.
+    guard = overlay/"ffmpeg/0052-fix-disable-unstable-swscale-link.patch"
+    patch_data = guard.read_text(encoding="utf-8")
+    graph_hunk = "diff --git a/libswscale/graph.c b/libswscale/graph.c"
+    fmt = (repo/"libswscale/format.c").read_text(encoding="utf-8")
+    chroma = fmt.index("void ff_sws_chroma_pos(")
+    decode = fmt.index("int ff_sws_decode_colors(")
+    if "#if CONFIG_UNSTABLE" not in fmt[chroma:decode] or patch_data.count(graph_hunk) != 1:
+        raise ValueError("Unexpected swscale patch layout")
+    guard.write_text(graph_hunk + patch_data.split(graph_hunk)[1],encoding="utf-8",newline="\n")
+    git("apply","--check",str(guard.resolve()))
     port = overlay/"ffmpeg/portfile.cmake"
     data = port.read_text(encoding="utf-8").replace('REF "n${VERSION}"','REF "'+commit+'"')
     for patch in ("ps5-h264-slices.patch","deinterlace-d3d12-async.patch","d3d12va-reference-only-pool.patch"):
